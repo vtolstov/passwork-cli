@@ -190,6 +190,13 @@ flow:
 2. enter your **password** (read without echo)
 3. if 2FA is enabled for your account, enter the **6-digit TOTP code**
 
+Some servers (e.g. Passwork with enforced 2FA) return an access token right
+after step 2, but the session stays unusable until the TOTP code is confirmed
+(the browser completes 2FA on a separate page after logging in). The CLI
+detects this: after a successful login it checks `sessions/current/info` and,
+if the session still requires 2FA, completes the `2fa/totp/authorize` step
+with the code you enter.
+
 The obtained access token is used only for the current run and is not stored
 anywhere. To obtain and print a token explicitly (for example, to inspect it
 or feed it to another tool), use:

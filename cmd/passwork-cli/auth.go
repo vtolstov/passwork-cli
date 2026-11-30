@@ -126,7 +126,8 @@ func (s *authSession) generateCSRFToken() error {
 
 // loginWithCredentials calls POST /api/v1/users/login with username and
 // password. It returns the access token when the server issues one
-// immediately.
+// immediately; otherwise needs2FA signals that the caller should run the
+// TOTP step.
 func (s *authSession) loginWithCredentials(username, password string) (string, bool, error) {
 	body, _ := json.Marshal(map[string]string{"username": username, "password": password})
 	code, m, payload, err := doAuthRequest(s, http.MethodPost, "/api/v1/users/login", body)
@@ -149,6 +150,11 @@ func (s *authSession) loginWithCredentials(username, password string) (string, b
 			return token, false, nil
 		}
 	}
+	// The server may issue a fresh CSRF token with the login response;
+	// adopt it for the subsequent 2FA call.
+	if csrf := firstNonEmpty(m, "csrfToken", "csrf_token"); csrf != "" {
+		s.csrf = csrf
+	}
 	needs2FA := anyFlagTrue(m, "requires2FA", "twoFactorRequired", "2faRequired", "otpRequired", "totpRequired", "requiresVerification")
 	if !needs2FA {
 		// No token and no explicit flag: an interactive flow was requested,
@@ -156,6 +162,37 @@ func (s *authSession) loginWithCredentials(username, password string) (string, b
 		needs2FA = true
 	}
 	return "", needs2FA, nil
+}
+
+// checkSessionTwoFactor calls GET /api/v1/sessions/current/info and reports
+// whether the session still requires 2FA authorization. A session that
+// cannot even be read (401/403) is treated as 2FA-pending: the server with
+// enforced 2FA answers authenticated calls only after totp/authorize.
+func (s *authSession) checkSessionTwoFactor() (bool, error) {
+	status, m, _, err := doAuthRequest(s, http.MethodGet, "/api/v1/sessions/current/info", nil)
+	if err != nil {
+		return true, err
+	}
+	if status != http.StatusOK {
+		return true, nil
+	}
+	candidates := []map[string]any{m}
+	if m != nil {
+		if data, ok := m["data"].(map[string]any); ok {
+			candidates = append(candidates, data)
+		}
+	}
+	for _, mm := range candidates {
+		if anyFlagTrue(mm, "isTwoFactorAuthRequired", "twoFactorAuthRequired", "requires2FA", "isTwoFactorAuthRequired") {
+			return true, nil
+		}
+	}
+	// A 200 session response that carries no 2FA flag: if we have no access
+	// token yet, the session is not usable — prompt for the code.
+	if s.token == "" {
+		return true, nil
+	}
+	return false, nil
 }
 
 // authorizeTOTP calls POST /api/v1/users/2fa/totp/authorize with the 6-digit
@@ -180,6 +217,11 @@ func (s *authSession) authorizeTOTP(code string) (string, error) {
 			s.token = token
 			return token, nil
 		}
+	}
+	// The server may just confirm the authorization without issuing a new
+	// token; keep the one obtained at login.
+	if s.token != "" {
+		return s.token, nil
 	}
 	return "", fmt.Errorf("could not extract access token from 2FA response: %s", truncateForError(payload))
 }
@@ -253,22 +295,31 @@ func interactiveLogin(baseURL string, in *bufio.Reader, out io.Writer) (string, 
 		return "", err
 	}
 	if !needs2FA && token != "" {
-		return token, nil
+		// Some servers (e.g. passwork with enforced 2FA) return an access
+		// token right away, but the session stays unusable until the TOTP
+		// code is confirmed — the browser completes 2FA on a separate page
+		// after logging in. Mirror that: check the session state and finish
+		// the TOTP step while we are interactive.
+		required, cerr := session.checkSessionTwoFactor()
+		if cerr != nil {
+			return "", cerr
+		}
+		if !required {
+			return token, nil
+		}
 	}
-	if needs2FA {
-		fmt.Fprintln(out, "Two-factor authentication is required.")
-		code, err := readLineFrom(in, out, "Enter the 6-digit code from your authenticator app: ")
-		if err != nil {
-			return "", err
-		}
-		code = strings.ReplaceAll(code, " ", "")
-		if len(code) != 6 {
-			return "", fmt.Errorf("code must be 6 digits, got %d", len(code))
-		}
-		token, err = session.authorizeTOTP(code)
-		if err != nil {
-			return "", err
-		}
+	fmt.Fprintln(out, "Two-factor authentication is required.")
+	code, err := readLineFrom(in, out, "Enter the 6-digit code from your authenticator app: ")
+	if err != nil {
+		return "", err
+	}
+	code = strings.ReplaceAll(code, " ", "")
+	if len(code) != 6 {
+		return "", fmt.Errorf("code must be 6 digits, got %d", len(code))
+	}
+	token, err = session.authorizeTOTP(code)
+	if err != nil {
+		return "", err
 	}
 	if token == "" {
 		return "", fmt.Errorf("login completed but no access token was returned")

@@ -45,8 +45,17 @@ func newMockPassworkServer(t *testing.T, behavior string) *httptest.Server {
 				writeJSON(http.StatusOK, map[string]any{"accessToken": "direct-token", "refreshToken": "refresh-1"})
 			case "2fa":
 				writeJSON(http.StatusOK, map[string]any{"status": "awaiting_2fa", "requires2FA": true})
+			case "delayed2fa-notoken":
+				writeJSON(http.StatusOK, map[string]any{"accessToken": "login-token-1"})
 			default:
 				writeJSON(http.StatusOK, map[string]any{"accessToken": "fallback-token"})
+			}
+		case "/api/v1/sessions/current/info":
+			switch behavior {
+			case "delayed2fa":
+				writeJSON(http.StatusOK, map[string]any{"isTwoFactorAuthRequired": true})
+			default:
+				writeJSON(http.StatusOK, map[string]any{"isTwoFactorAuthRequired": false})
 			}
 		case "/api/v1/users/2fa/totp/authorize":
 			if r.Header.Get("X-CSRF-Token") != "csrf-token-1" {
@@ -61,6 +70,11 @@ func newMockPassworkServer(t *testing.T, behavior string) *httptest.Server {
 			}
 			if req.Code != "123456" {
 				writeJSON(http.StatusBadRequest, map[string]any{"errors": []any{map[string]string{"message": "invalid code"}}})
+				return
+			}
+			if behavior == "delayed2fa-notoken" {
+				// Server confirms the 2FA but does not issue a fresh token.
+				writeJSON(http.StatusOK, map[string]any{"success": true})
 				return
 			}
 			writeJSON(http.StatusOK, map[string]any{"accessToken": "final-token", "accessTokenExpiredAt": 1800000000})
@@ -105,6 +119,35 @@ func TestInteractiveLoginWith2FA(t *testing.T) {
 	}
 }
 
+func TestInteractiveLoginDelayed2FA(t *testing.T) {
+	srv := newMockPassworkServer(t, "delayed2fa")
+	in := bufio.NewReader(strings.NewReader("user\nsecret\n123456\n"))
+	var out strings.Builder
+	token, err := interactiveLogin(srv.URL, in, &out)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if token != "final-token" {
+		t.Fatalf("token=%q, want final-token", token)
+	}
+	if !strings.Contains(out.String(), "Two-factor authentication is required") {
+		t.Fatalf("expected 2FA prompt in output: %q", out.String())
+	}
+}
+
+func TestInteractiveLoginDelayed2FAWithoutNewToken(t *testing.T) {
+	srv := newMockPassworkServer(t, "delayed2fa-notoken")
+	in := bufio.NewReader(strings.NewReader("user\nsecret\n123456\n"))
+	var out strings.Builder
+	token, err := interactiveLogin(srv.URL, in, &out)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if token != "login-token-1" {
+		t.Fatalf("token=%q, want login-token-1 (kept from login)", token)
+	}
+}
+
 func TestInteractiveLoginBase64WrappedResponses(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wrap := func(payload map[string]any) []byte {
@@ -118,6 +161,8 @@ func TestInteractiveLoginBase64WrappedResponses(t *testing.T) {
 			_, _ = w.Write(wrap(map[string]any{"csrfToken": "csrf-b64"}))
 		case "/api/v1/users/login":
 			_, _ = w.Write(wrap(map[string]any{"accessToken": "token-b64"}))
+		case "/api/v1/sessions/current/info":
+			_, _ = w.Write(wrap(map[string]any{"isTwoFactorAuthRequired": false}))
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
