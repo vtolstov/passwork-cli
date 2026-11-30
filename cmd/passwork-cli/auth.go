@@ -206,17 +206,16 @@ func readLineFrom(in *bufio.Reader, out io.Writer, prompt string) (string, error
 func readPasswordFrom(in *bufio.Reader, out io.Writer, prompt string) (string, error) {
 	fmt.Fprint(out, prompt)
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		// Non-TTY (piped/redirected input): read a plain line.
 		value, err := in.ReadString('\n')
 		if err != nil && value == "" {
 			return "", err
 		}
 		return strings.TrimSpace(value), nil
 	}
-	// TTY: term.ReadPassword reads directly from the fd, bypassing the buffered
-	// reader, so flush any buffered input first to avoid losing it.
-	if buffered, err := io.ReadAll(in); err == nil && len(buffered) > 0 {
-		in = bufio.NewReader(strings.NewReader(string(buffered)))
-	}
+	// TTY: read directly from the fd with echo disabled, so the input is not
+	// shown on screen and Enter completes the read. (We must not drain the
+	// bufio reader here: it would block on a TTY until EOF.)
 	pw, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Fprintln(out)
 	if err != nil {
