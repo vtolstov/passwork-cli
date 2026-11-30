@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -99,7 +100,10 @@ func printRootHelp(w io.Writer) {
 	fmt.Fprintf(w, "  PASSWORK_URL            Passwork API base URL (e.g. https://passwork.example.com)\n")
 	fmt.Fprintf(w, "  PASSWORK_ACCESS_TOKEN   API access token (optional; if unset, the CLI\n")
 	fmt.Fprintf(w, "                          prompts for an interactive login for API commands)\n")
-	fmt.Fprintf(w, "  PASSWORK_MASTER_KEY     (optional) user master key for client-side encryption\n\n")
+	fmt.Fprintf(w, "  PASSWORK_MASTER_KEY     (optional) user master key for client-side encryption\n")
+	fmt.Fprintf(w, "                          On macOS the obtained token is stored in the keychain\n")
+	fmt.Fprintf(w, "                          (service \"passwork-cli\") and reused on later runs until it\n")
+	fmt.Fprintf(w, "                          expires; PASSWORK_ACCESS_TOKEN always wins over it.\n\n")
 	fmt.Fprintf(w, "Global flags:\n")
 	fmt.Fprintf(w, "  --no-ssl-verify  Disable SSL certificate verification for API calls.\n\n")
 	fmt.Fprintf(w, "Use \"passwork-cli <command> --help\" for command-specific flags and examples.\n")
@@ -133,6 +137,16 @@ func main() {
 			os.Exit(1)
 		}
 		if apiAccessToken == "" {
+			if stored, ok := keychainGetToken(apiBaseURL); ok {
+				if tokenIsValid(apiBaseURL, stored) {
+					apiAccessToken = stored
+				} else {
+					// The stored token has expired: drop it and re-login.
+					exec.Command("security", "delete-generic-password", "-s", keychainService, "-a", keychainAccount(apiBaseURL)).Run()
+				}
+			}
+		}
+		if apiAccessToken == "" {
 			fmt.Fprintln(os.Stderr, "PASSWORK_ACCESS_TOKEN is not set. Starting interactive login...")
 			token, err := runInteractiveLogin(apiBaseURL)
 			if err != nil {
@@ -141,6 +155,9 @@ func main() {
 				os.Exit(1)
 			}
 			apiAccessToken = token
+			if err := keychainSaveToken(apiBaseURL, token); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not store the token in the keychain: %s\n", err)
+			}
 		}
 	}
 
@@ -216,6 +233,9 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println(token)
+		if err := keychainSaveToken(apiBaseURL, token); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not store the token in the keychain: %s\n", err)
+		}
 	case "crypto":
 		if err := runCrypto(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

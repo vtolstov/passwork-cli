@@ -205,6 +205,21 @@ or feed it to another tool), use:
 passwork-cli login
 ```
 
+The `login` command (and any interactive fallback) stores the obtained token
+in the macOS Keychain (`security` CLI, service `passwork-cli`, account =
+server host). On subsequent runs of API commands the CLI first restores the
+stored token and validates it with a quick `users/info` call; if it is still
+valid it is used silently, otherwise it is deleted and the interactive login
+runs again. `PASSWORK_ACCESS_TOKEN` always takes precedence over the
+keychain.
+
+To inspect or remove the stored token:
+
+```bash
+security find-generic-password -s passwork-cli -w -a pswk.mtsbank.ru
+security delete-generic-password -s passwork-cli -a pswk.mtsbank.ru
+```
+
 ## Kubernetes
 
 Ready-to-adapt Kubernetes templates are in `examples/k8s/`.
