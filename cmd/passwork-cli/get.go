@@ -56,17 +56,22 @@ func runGet(args []string, pwk_url, pwk_access, mph string, userPrivateKeyPEM []
 	getCmd := flag.NewFlagSet("get", flag.ExitOnError)
 	passwordID := getCmd.String("password-id", "", "Password record ID")
 	shortcutID := getCmd.String("shortcut-id", "", "Shortcut ID")
+	itemName := getCmd.String("name", "", "Item name to resolve (optionally inside a store)")
+	storeID := getCmd.String("store-id", "", "Store (vault) ID to restrict --name resolution to")
 	field := getCmd.String("field", "", "Output only this field: password, url, login, or custom field name")
 	getCmd.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: passwork-cli get --password-id <ID>\n")
-		fmt.Fprintf(os.Stderr, "Usage: passwork-cli get --password-id <ID> [--field <name>]\n")
-		fmt.Fprintf(os.Stderr, "Usage: passwork-cli get --shortcut-id <ID>\n")
+		fmt.Fprintf(os.Stderr, "       passwork-cli get --password-id <ID> [--field <name>]\n")
+		fmt.Fprintf(os.Stderr, "       passwork-cli get --name <item-name> [--store-id <id>] [--field <name>]\n")
+		fmt.Fprintf(os.Stderr, "       passwork-cli get --shortcut-id <ID>\n")
 		fmt.Fprintf(os.Stderr, "       passwork-cli get --shortcut-id <ID> [--field <name>]\n\n")
-		fmt.Fprintf(os.Stderr, "Fetch an item or shortcut by ID. Output full JSON or a single field.\n\n")
+		fmt.Fprintf(os.Stderr, "Fetch an item or shortcut by ID, or by item name (inside a store).\n")
+		fmt.Fprintf(os.Stderr, "Output full JSON or a single field.\n\n")
 		getCmd.PrintDefaults()
 		fmt.Fprintf(os.Stderr, "\nExamples:\n")
 		fmt.Fprintf(os.Stderr, "  passwork-cli get --password-id <item-id>\n")
 		fmt.Fprintf(os.Stderr, "  passwork-cli get --password-id <item-id> --field password\n")
+		fmt.Fprintf(os.Stderr, "  passwork-cli get --name <item-name> --store-id <vault-id> --field password\n")
 		fmt.Fprintf(os.Stderr, "  passwork-cli get --shortcut-id <shortcut-id> --field login\n")
 	}
 	for _, a := range args {
@@ -76,13 +81,25 @@ func runGet(args []string, pwk_url, pwk_access, mph string, userPrivateKeyPEM []
 		}
 	}
 	getCmd.Parse(args)
+	if *passwordID != "" && *itemName != "" {
+		return "", fmt.Errorf("get: use either --password-id or --name, not both")
+	}
+	if *shortcutID != "" && (*itemName != "" || *passwordID != "") {
+		return "", fmt.Errorf("get: use either --shortcut-id or --password-id/--name, not both")
+	}
 	switch {
 	case *passwordID != "":
 		pwk_endpoint = "/api/v1/items/" + *passwordID
 	case *shortcutID != "":
 		pwk_endpoint = "/api/v1/shortcuts/" + *shortcutID
+	case *itemName != "":
+		resolved, err := resolveItemIDByName(pwk_url, pwk_access, mph, *itemName, *storeID)
+		if err != nil {
+			return "", err
+		}
+		pwk_endpoint = "/api/v1/items/" + resolved
 	default:
-		return "", fmt.Errorf("password-id or shortcut-id is required")
+		return "", fmt.Errorf("password-id, shortcut-id, or name is required")
 	}
 	code, pwk_response, err := doAPIRequest("GET", pwk_url, pwk_endpoint, pwk_access, mph, nil)
 	if err != nil {

@@ -89,11 +89,12 @@ func printRootHelp(w io.Writer) {
 	fmt.Fprintf(w, "Passwork CLI — fetch and decrypt items/shortcuts, run commands with credentials in env.\n\n")
 	fmt.Fprintf(w, "Usage:\n  passwork-cli <command> [flags]\n\n")
 	fmt.Fprintf(w, "Commands:\n")
-	fmt.Fprintf(w, "  get       Fetch item or shortcut by ID; output JSON or a single field.\n")
+	fmt.Fprintf(w, "  get       Fetch item or shortcut by ID or by name in a store; output JSON or a field.\n")
+	fmt.Fprintf(w, "  list      List stores (vaults) and the items they contain.\n")
 	fmt.Fprintf(w, "  exec      Fetch item/shortcut, inject passwords/shortcuts into env, run a command.\n")
 	fmt.Fprintf(w, "  update    Update one or more fields of an item or shortcut.\n")
 	fmt.Fprintf(w, "  api       Make raw API request (GET/POST/PATCH/DELETE/PUT).\n")
-	fmt.Fprintf(w, "  login     Interactive login (username + password + 2FA code); prints the access token.\n")
+	fmt.Fprintf(w, "  login     Interactive login (username + password + 2FA code); stores the token in the keychain.\n")
 	fmt.Fprintf(w, "  crypto    Encrypt/decrypt values (AES, Passwork format) for automation without API.\n\n")
 	fmt.Fprintf(w, "  version   Print CLI version.\n\n")
 	fmt.Fprintf(w, "Environment:\n")
@@ -215,6 +216,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "list":
+		if err := runList(args[1:], apiBaseURL, apiAccessToken, mph); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "api":
 		resp, err := runAPI(args[1:], apiBaseURL, apiAccessToken, mph)
 		if err != nil {
@@ -232,9 +238,16 @@ func main() {
 			fmt.Fprintf(os.Stderr, "login failed: %s\n", err)
 			os.Exit(1)
 		}
-		fmt.Println(token)
-		if err := keychainSaveToken(apiBaseURL, token); err != nil {
+		if !keychainAvailable() {
+			// No keychain on this platform: the token is not persisted, so
+			// print it so the user can capture it.
+			fmt.Println(token)
+		} else if err := keychainSaveToken(apiBaseURL, token); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not store the token in the keychain: %s\n", err)
+			fmt.Fprintln(os.Stderr, "Access token (save it manually):")
+			fmt.Println(token)
+		} else {
+			fmt.Printf("Login successful. Access token stored in the keychain (account: %s).\n", keychainAccount(apiBaseURL))
 		}
 	case "crypto":
 		if err := runCrypto(args[1:]); err != nil {

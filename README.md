@@ -11,6 +11,7 @@ It supports both Passwork encryption modes in one binary:
 
 Core capabilities:
 
+- list stores (vaults) and the items they contain (`list`)
 - fetch and decrypt records (`get`)
 - run commands with secrets injected into the child environment (`exec`)
 - update records (`update`)
@@ -25,7 +26,7 @@ Core capabilities:
 Environment variables:
 
 - `PASSWORK_URL` - Passwork API base URL, for example `https://passwork.example.com`
-- `PASSWORK_ACCESS_TOKEN` - API access token. If not set, the CLI runs an interactive login (username + password + 2FA code) for API commands: `get`, `exec`, `update`, `api`
+- `PASSWORK_ACCESS_TOKEN` - API access token. If not set, the CLI runs an interactive login (username + password + 2FA code) for API commands: `get`, `list`, `exec`, `update`, `api`
 - `PASSWORK_MASTER_KEY` - optional base64 user master key for CSE records
 
 ## Install
@@ -60,11 +61,12 @@ passwork-cli get --password-id "<item-id>" --no-ssl-verify
 
 | Command | Purpose |
 |---|---|
-| `get` | Fetch item/shortcut by ID; print JSON or a single field |
+| `get` | Fetch item/shortcut by ID or by item name in a store; print JSON or a single field |
+| `list` | List stores (vaults) and the items they contain |
 | `exec` | Fetch item/shortcut, inject secrets as `pwk_*` env vars, run a child process |
 | `update` | Update item/shortcut fields; supports CSE password update |
 | `api` | Raw API request mode (`GET`, `POST`, `PATCH`, `DELETE`, `PUT`) |
-| `login` | Interactive login (username, password, 2FA code); prints the access token |
+| `login` | Interactive login (username, password, 2FA code); stores the token in the keychain |
 | `crypto` | Encrypt/decrypt values and keys without API calls |
 | `version` | Print CLI version |
 
@@ -83,13 +85,26 @@ For CSE, the CLI computes `Passwork-MasterKeyHash`, fetches the encrypted user p
 
 ## `get`
 
-Fetch an item or shortcut and decode/decrypt fields.
+Fetch an item or shortcut and decode/decrypt fields. You can address an item
+by ID, by shortcut ID, or **by item name inside a store**:
 
 ```bash
 passwork-cli get --password-id "<item-id>"
 passwork-cli get --shortcut-id "<shortcut-id>"
 passwork-cli get --password-id "<item-id>" --field password
+
+# By item name (optionally restricted to a store / vault):
+passwork-cli get --name "<item-name>" --field password
+passwork-cli get --name "<item-name>" --store-id "<vault-id>" --field password
 ```
+
+`--name` is resolved through the Passwork `items/search` endpoint, so it works
+without knowing the item ID. Notes:
+
+- `--name` is mutually exclusive with `--password-id` and `--shortcut-id`
+- `--store-id` narrows the name lookup to one store (use `list --vaults` to find it)
+- if several items share the same name the CLI errors and lists their IDs, so you can disambiguate
+- if no item matches, the CLI tells you to check `passwork-cli list`
 
 `--field` supports:
 
@@ -97,6 +112,27 @@ passwork-cli get --password-id "<item-id>" --field password
 - `url`
 - `login`
 - custom field name
+
+## `list`
+
+List the stores (vaults) and the items they contain. Items are resolved with
+the Passwork `items/search` endpoint, so values stay **encrypted** here — use
+`get` to decrypt.
+
+```bash
+passwork-cli list                       # all items across all stores (ID / STORE / NAME)
+passwork-cli list --vault "<vault-id>"  # items in a single store
+passwork-cli list --query "prod"        # items whose name matches the query
+passwork-cli list --vaults              # the stores (vaults) themselves, with item counts
+passwork-cli list --json                # raw JSON instead of a table
+```
+
+Notes:
+
+- `--vault` and `--query` are mutually exclusive; `--vaults` and `--vault` are too
+- `list` does not need `PASSWORK_MASTER_KEY` (it does not decrypt)
+- `list --vaults` prints each store's `ID`, `NAME`, and item `ITEMS` count
+  (the count shows `n/a` when the server does not expose it)
 
 ## `exec`
 
@@ -106,7 +142,11 @@ Fetch an item or shortcut, inject password values as `pwk_*` environment variabl
 passwork-cli exec --password-id "<item-id>" --cmd "./deploy.sh"
 passwork-cli exec --password-id "<item-id>" --cmd "env"
 passwork-cli exec --password-id "<item-id>" --cmd "echo \$pwk_pwd" --shell
+passwork-cli exec --name "<item-name>" --store-id "<vault-id>" --cmd "echo \$pwk_pwd" --shell
 ```
+
+As with `get`, an item can also be addressed with `--name` (and an optional
+`--store-id`) instead of `--password-id`.
 
 Notes:
 
@@ -182,8 +222,8 @@ export PASSWORK_URL="https://passwork.example.com"
 
 ## Interactive Login
 
-If `PASSWORK_ACCESS_TOKEN` is not set, the API commands (`get`, `exec`,
-`update`, `api`) fall back to an interactive login that mirrors the browser
+If `PASSWORK_ACCESS_TOKEN` is not set, the API commands (`get`, `list`,
+`exec`, `update`, `api`) fall back to an interactive login that mirrors the browser
 flow:
 
 1. enter your **username**
@@ -197,23 +237,11 @@ detects this: after a successful login it checks `sessions/current/info` and,
 if the session still requires 2FA, completes the `2fa/totp/authorize` step
 with the code you enter.
 
-The obtained access token is used only for the current run and is not stored
-anywhere. To obtain and print a token explicitly (for example, to inspect it
-or feed it to another tool), use:
-
-```bash
-passwork-cli login
-```
-
-The `login` command (and any interactive fallback) stores the obtained token
-in the macOS Keychain (`security` CLI, service `passwork-cli`, account =
-server host). On subsequent runs of API commands the CLI first restores the
-stored token and validates it with a quick `users/info` call; if it is still
-valid it is used silently, otherwise it is deleted and the interactive login
-runs again. `PASSWORK_ACCESS_TOKEN` always takes precedence over the
-keychain.
-
-To inspect or remove the stored token:
+On macOS the token is stored in the Keychain (service `passwork-cli`,
+account = server host) and is **not printed** — a short confirmation line
+is shown instead. On platforms without keychain support (or if storing
+fails) the token is printed so it can be captured manually. To inspect
+or remove a stored token:
 
 ```bash
 security find-generic-password -s passwork-cli -w -a pswk.mtsbank.ru
