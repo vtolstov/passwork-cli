@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -67,5 +68,46 @@ func TestAPIErrorMessageFallback(t *testing.T) {
 	msg := apiErrorMessage("plain error")
 	if msg != "plain error" {
 		t.Fatalf("unexpected message: %s", msg)
+	}
+}
+
+func TestUnwrapResponseBodyBase64Envelope(t *testing.T) {
+	inner := `{"items":[{"id":"a1","name":"alpha"}],"totalCount":1}`
+	env := `{"content":"` + base64.StdEncoding.EncodeToString([]byte(inner)) + `","format":"base64"}`
+	if got := string(unwrapResponseBody([]byte(env))); got != inner {
+		t.Fatalf("expected unwrapped payload, got: %s", got)
+	}
+}
+
+func TestUnwrapResponseBodyPlainPassthrough(t *testing.T) {
+	for _, body := range []string{
+		`{"items":[],"totalCount":0}`,
+		`{"ok":true}`,
+		`not json at all`,
+	} {
+		if got := string(unwrapResponseBody([]byte(body))); got != body {
+			t.Fatalf("expected body unchanged, got: %s", got)
+		}
+	}
+}
+
+func TestDoAPIRequestUnwrapsRawEnvelope(t *testing.T) {
+	inner := `{"items":[{"id":"a1","name":"alpha","vaultId":"v1"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		env := `{"content":"` + base64.StdEncoding.EncodeToString([]byte(inner)) + `","format":"base64"}`
+		_, _ = w.Write([]byte(env))
+	}))
+	defer srv.Close()
+	swapHTTPClient(t, srv.Client())
+
+	code, body, err := doAPIRequest("GET", srv.URL, "/api/v1/items/search", "token", "", nil)
+	if err != nil {
+		t.Fatalf("doAPIRequest: %v", err)
+	}
+	if code != 200 {
+		t.Fatalf("expected 200, got %d", code)
+	}
+	if body != inner {
+		t.Fatalf("expected unwrapped payload, got: %s", body)
 	}
 }

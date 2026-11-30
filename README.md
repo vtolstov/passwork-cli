@@ -98,8 +98,11 @@ passwork-cli get --name "<item-name>" --field password
 passwork-cli get --name "<item-name>" --store-id "<vault-id>" --field password
 ```
 
-`--name` is resolved through the Passwork `items/search` endpoint, so it works
-without knowing the item ID. Notes:
+`--name` works without knowing the item ID: the CLI lists the items in the
+store (or every store when `--store-id` is omitted) and matches the name
+exactly. Matching locally — rather than relying on the server's search — makes
+names with spaces, parentheses, or other special characters resolve reliably.
+Notes:
 
 - `--name` is mutually exclusive with `--password-id` and `--shortcut-id`
 - `--store-id` narrows the name lookup to one store (use `list --vaults` to find it)
@@ -115,9 +118,9 @@ without knowing the item ID. Notes:
 
 ## `list`
 
-List the stores (vaults) and the items they contain. Items are resolved with
-the Passwork `items/search` endpoint, so values stay **encrypted** here — use
-`get` to decrypt.
+List the stores (vaults) and the items they contain. A bare `list` merges the
+items of every visible store; `--vault` lists one store; `--query` uses the
+search endpoint. Values stay **encrypted** here — use `get` to decrypt.
 
 ```bash
 passwork-cli list                       # all items across all stores (ID / STORE / NAME)

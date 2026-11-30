@@ -30,13 +30,13 @@ func TestRunGetCSERequiresMasterKey(t *testing.T) {
 }
 
 func TestRunGetByNameResolvesID(t *testing.T) {
-	var searchQuery, searchVault, fetchedPath string
+	// Name resolution lists the vault's items and matches locally, so the
+	// request goes to /api/v1/items?vaultId=... (not the tokenizing search).
+	var itemsVault, fetchedPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/items/search":
-			q := r.URL.Query()
-			searchQuery = q.Get("query")
-			searchVault = q.Get("vaultIds[]")
+		case "/api/v1/items":
+			itemsVault = r.URL.Query().Get("vaultId")
 			_, _ = w.Write([]byte(`{"items":[{"id":"item-1","name":"Prod DB","vaultId":"v1"}]}`))
 		case "/api/v1/items/item-1":
 			fetchedPath = r.URL.Path
@@ -59,11 +59,8 @@ func TestRunGetByNameResolvesID(t *testing.T) {
 	if out != "pass" {
 		t.Fatalf("expected decoded password, got %q", out)
 	}
-	if searchQuery != "prod db" {
-		t.Fatalf("expected query=prod db, got %q", searchQuery)
-	}
-	if searchVault != "v1" {
-		t.Fatalf("expected vaultIds[]=v1, got %q", searchVault)
+	if itemsVault != "v1" {
+		t.Fatalf("expected items listed with vaultId=v1, got %q", itemsVault)
 	}
 	if fetchedPath != "/api/v1/items/item-1" {
 		t.Fatalf("expected fetch of /api/v1/items/item-1, got %q", fetchedPath)
@@ -72,12 +69,15 @@ func TestRunGetByNameResolvesID(t *testing.T) {
 
 func TestRunGetByNameNoMatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/items/search" {
+		switch r.URL.Path {
+		case "/api/v1/vaults":
+			_, _ = w.Write([]byte(`{"items":[{"id":"v1","name":"Store"}]}`))
+		case "/api/v1/items":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		default:
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 			http.NotFound(w, r)
-			return
 		}
-		_, _ = w.Write([]byte(`{"items":[]}`))
 	}))
 	defer srv.Close()
 
@@ -96,7 +96,15 @@ func TestRunGetByNameNoMatch(t *testing.T) {
 
 func TestRunGetByNameAmbiguous(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"items":[{"id":"item-1","name":"dup"},{"id":"item-2","name":"dup"}]}`))
+		switch r.URL.Path {
+		case "/api/v1/vaults":
+			_, _ = w.Write([]byte(`{"items":[{"id":"v1","name":"Store"}]}`))
+		case "/api/v1/items":
+			_, _ = w.Write([]byte(`{"items":[{"id":"item-1","name":"dup"},{"id":"item-2","name":"dup"}]}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
 	}))
 	defer srv.Close()
 

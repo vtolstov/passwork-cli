@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -63,7 +64,30 @@ func doAPIRequest(method, baseURL, endpoint, accessToken, mph string, body []byt
 	if err != nil {
 		return 0, "", fmt.Errorf("read response: %w", err)
 	}
-	return resp.StatusCode, string(respBody), nil
+	return resp.StatusCode, string(unwrapResponseBody(respBody)), nil
+}
+
+// unwrapResponseBody decodes the server's "raw" response envelope. When the
+// server is asked for raw output (X-Response-Format: raw) it wraps the real
+// payload as {"content":"<base64>","format":"base64"}; the actual body is the
+// base64-decoded "content". Plain (non-wrapped) bodies are returned unchanged.
+func unwrapResponseBody(raw []byte) []byte {
+	var env struct {
+		Content string `json:"content"`
+		Format  string `json:"format"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return raw
+	}
+	if env.Format != "base64" || env.Content == "" {
+		return raw
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding} {
+		if dec, err := enc.DecodeString(env.Content); err == nil {
+			return dec
+		}
+	}
+	return raw
 }
 
 func apiErrorMessage(body string) string {
