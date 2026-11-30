@@ -50,6 +50,13 @@ func newMockPassworkServer(t *testing.T, behavior string) *httptest.Server {
 			default:
 				writeJSON(http.StatusOK, map[string]any{"accessToken": "fallback-token"})
 			}
+		case "/api/v1/users/info":
+			switch behavior {
+			case "delayed2fa", "delayed2fa-notoken":
+				writeJSON(http.StatusOK, map[string]any{"isTwoFactorAuthEnabled": true, "twoFactorAuthType": "totp"})
+			default:
+				writeJSON(http.StatusOK, map[string]any{"isTwoFactorAuthEnabled": false})
+			}
 		case "/api/v1/sessions/current/info":
 			switch behavior {
 			case "delayed2fa":
@@ -161,6 +168,8 @@ func TestInteractiveLoginBase64WrappedResponses(t *testing.T) {
 			_, _ = w.Write(wrap(map[string]any{"csrfToken": "csrf-b64"}))
 		case "/api/v1/users/login":
 			_, _ = w.Write(wrap(map[string]any{"accessToken": "token-b64"}))
+		case "/api/v1/users/info":
+			_, _ = w.Write(wrap(map[string]any{"isTwoFactorAuthEnabled": false}))
 		case "/api/v1/sessions/current/info":
 			_, _ = w.Write(wrap(map[string]any{"isTwoFactorAuthRequired": false}))
 		default:

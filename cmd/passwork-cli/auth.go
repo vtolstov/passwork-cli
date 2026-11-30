@@ -164,17 +164,62 @@ func (s *authSession) loginWithCredentials(username, password string) (string, b
 	return "", needs2FA, nil
 }
 
-// checkSessionTwoFactor calls GET /api/v1/sessions/current/info and reports
-// whether the session still requires 2FA authorization. A session that
-// cannot even be read (401/403) is treated as 2FA-pending: the server with
-// enforced 2FA answers authenticated calls only after totp/authorize.
-func (s *authSession) checkSessionTwoFactor() (bool, error) {
-	status, m, _, err := doAuthRequest(s, http.MethodGet, "/api/v1/sessions/current/info", nil)
-	if err != nil {
-		return true, err
+// flagBool reports the boolean value of the first present named field.
+func flagBool(m map[string]any, keys ...string) (value, present bool) {
+	for _, key := range keys {
+		v, ok := m[key]
+		if !ok {
+			continue
+		}
+		switch t := v.(type) {
+		case bool:
+			return t, true
+		case string:
+			return strings.EqualFold(t, "true") || strings.EqualFold(t, "yes"), true
+		default:
+			return false, true
+		}
 	}
-	if status != http.StatusOK {
-		return true, nil
+	return false, false
+}
+
+// twoFactorRequired reports whether the account/session still needs TOTP
+// authorization after the username/password step. The browser calls
+// GET users/info right after login and that response carries
+// isTwoFactorAuthEnabled for the account, which is the most direct answer;
+// sessions/current/info is only the fallback when users/info cannot be
+// read or does not carry the flag.
+func (s *authSession) twoFactorRequired() bool {
+	status, m, payload, err := doAuthRequest(s, http.MethodGet, "/api/v1/users/info", nil)
+	if os.Getenv("PASSWORK_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "[debug] users/info -> HTTP %d: %s\n", status, truncateForError(payload))
+	}
+	if err == nil && status == http.StatusOK && m != nil {
+		flags := m
+		if data, ok := m["data"].(map[string]any); ok {
+			flags = data
+		}
+		enabled, hasFlag := flagBool(flags, "isTwoFactorAuthEnabled", "twoFactorAuthEnabled")
+		if hasFlag {
+			if !enabled {
+				return false
+			}
+			// 2FA is enabled: only the TOTP variant can be completed here.
+			if t := firstNonEmpty(flags, "twoFactorAuthType"); t != "" && !strings.EqualFold(t, "totp") {
+				return false
+			}
+			return true
+		}
+	}
+	// Fallback: the session state endpoint. A session that cannot even be
+	// read (401/403) is treated as 2FA-pending: the server with enforced
+	// 2FA answers authenticated calls only after totp/authorize.
+	status, m, payload, err = doAuthRequest(s, http.MethodGet, "/api/v1/sessions/current/info", nil)
+	if os.Getenv("PASSWORK_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "[debug] sessions/current/info -> HTTP %d: %s\n", status, truncateForError(payload))
+	}
+	if err != nil || status != http.StatusOK {
+		return true
 	}
 	candidates := []map[string]any{m}
 	if m != nil {
@@ -183,16 +228,13 @@ func (s *authSession) checkSessionTwoFactor() (bool, error) {
 		}
 	}
 	for _, mm := range candidates {
-		if anyFlagTrue(mm, "isTwoFactorAuthRequired", "twoFactorAuthRequired", "requires2FA", "isTwoFactorAuthRequired") {
-			return true, nil
+		if required, ok := flagBool(mm, "isTwoFactorAuthRequired", "twoFactorAuthRequired", "requires2FA"); ok {
+			return required
 		}
 	}
-	// A 200 session response that carries no 2FA flag: if we have no access
-	// token yet, the session is not usable — prompt for the code.
-	if s.token == "" {
-		return true, nil
-	}
-	return false, nil
+	// A 200 response carrying no 2FA flag at all: a session without an
+	// access token is not usable — prompt for the code.
+	return s.token == ""
 }
 
 // authorizeTOTP calls POST /api/v1/users/2fa/totp/authorize with the 6-digit
@@ -296,15 +338,11 @@ func interactiveLogin(baseURL string, in *bufio.Reader, out io.Writer) (string, 
 	}
 	if !needs2FA && token != "" {
 		// Some servers (e.g. passwork with enforced 2FA) return an access
-		// token right away, but the session stays unusable until the TOTP
-		// code is confirmed — the browser completes 2FA on a separate page
-		// after logging in. Mirror that: check the session state and finish
-		// the TOTP step while we are interactive.
-		required, cerr := session.checkSessionTwoFactor()
-		if cerr != nil {
-			return "", cerr
-		}
-		if !required {
+		// token right away, but the account still requires TOTP
+		// authorization — the browser completes it on a separate page
+		// after logging in. Mirror that: ask the server whether 2FA is
+		// required and, if so, finish the TOTP step while interactive.
+		if !session.twoFactorRequired() {
 			return token, nil
 		}
 	}
