@@ -25,7 +25,7 @@ Core capabilities:
 Environment variables:
 
 - `PASSWORK_URL` - Passwork API base URL, for example `https://passwork.example.com`
-- `PASSWORK_ACCESS_TOKEN` - API access token
+- `PASSWORK_ACCESS_TOKEN` - API access token. If not set, the CLI runs an interactive login (username + password + 2FA code) for API commands: `get`, `exec`, `update`, `api`
 - `PASSWORK_MASTER_KEY` - optional base64 user master key for CSE records
 
 ## Install
@@ -33,7 +33,7 @@ Environment variables:
 From source:
 
 ```bash
-go install github.com/free-spaces/passwork-cli/cmd/passwork-cli@latest
+go install github.com/vtolstov/passwork-cli/cmd/passwork-cli@latest
 ```
 
 For a local checkout:
@@ -64,6 +64,7 @@ passwork-cli get --password-id "<item-id>" --no-ssl-verify
 | `exec` | Fetch item/shortcut, inject secrets as `pwk_*` env vars, run a child process |
 | `update` | Update item/shortcut fields; supports CSE password update |
 | `api` | Raw API request mode (`GET`, `POST`, `PATCH`, `DELETE`, `PUT`) |
+| `login` | Interactive login (username, password, 2FA code); prints the access token |
 | `crypto` | Encrypt/decrypt values and keys without API calls |
 | `version` | Print CLI version |
 
@@ -177,6 +178,24 @@ CSE mode:
 export PASSWORK_ACCESS_TOKEN="<access-token>"
 export PASSWORK_MASTER_KEY="<base64-master-key>"
 export PASSWORK_URL="https://passwork.example.com"
+```
+
+## Interactive Login
+
+If `PASSWORK_ACCESS_TOKEN` is not set, the API commands (`get`, `exec`,
+`update`, `api`) fall back to an interactive login that mirrors the browser
+flow:
+
+1. enter your **username**
+2. enter your **password** (read without echo)
+3. if 2FA is enabled for your account, enter the **6-digit TOTP code**
+
+The obtained access token is used only for the current run and is not stored
+anywhere. To obtain and print a token explicitly (for example, to inspect it
+or feed it to another tool), use:
+
+```bash
+passwork-cli login
 ```
 
 ## Kubernetes

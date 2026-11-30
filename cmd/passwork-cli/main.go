@@ -92,11 +92,13 @@ func printRootHelp(w io.Writer) {
 	fmt.Fprintf(w, "  exec      Fetch item/shortcut, inject passwords/shortcuts into env, run a command.\n")
 	fmt.Fprintf(w, "  update    Update one or more fields of an item or shortcut.\n")
 	fmt.Fprintf(w, "  api       Make raw API request (GET/POST/PATCH/DELETE/PUT).\n")
+	fmt.Fprintf(w, "  login     Interactive login (username + password + 2FA code); prints the access token.\n")
 	fmt.Fprintf(w, "  crypto    Encrypt/decrypt values (AES, Passwork format) for automation without API.\n\n")
 	fmt.Fprintf(w, "  version   Print CLI version.\n\n")
 	fmt.Fprintf(w, "Environment:\n")
 	fmt.Fprintf(w, "  PASSWORK_URL            Passwork API base URL (e.g. https://passwork.example.com)\n")
-	fmt.Fprintf(w, "  PASSWORK_ACCESS_TOKEN   API access token (required for API commands)\n")
+	fmt.Fprintf(w, "  PASSWORK_ACCESS_TOKEN   API access token (optional; if unset, the CLI\n")
+	fmt.Fprintf(w, "                          prompts for an interactive login for API commands)\n")
 	fmt.Fprintf(w, "  PASSWORK_MASTER_KEY     (optional) user master key for client-side encryption\n\n")
 	fmt.Fprintf(w, "Global flags:\n")
 	fmt.Fprintf(w, "  --no-ssl-verify  Disable SSL certificate verification for API calls.\n\n")
@@ -124,15 +126,21 @@ func main() {
 		os.Exit(0)
 	}
 	subHelp := len(args) >= 2 && (args[1] == "-h" || args[1] == "--help")
-	needAPI := len(args) >= 1 && first != "crypto" && first != "version" && first != "--version" && first != "-h" && first != "--help" && !subHelp
+	needAPI := len(args) >= 1 && first != "crypto" && first != "login" && first != "version" && first != "--version" && first != "-h" && first != "--help" && !subHelp
 	if needAPI {
-		if apiAccessToken == "" {
-			fmt.Fprintln(os.Stderr, "PASSWORK_ACCESS_TOKEN is not set")
-			os.Exit(1)
-		}
 		if apiBaseURL == "" {
 			fmt.Fprintln(os.Stderr, "PASSWORK_URL is not set")
 			os.Exit(1)
+		}
+		if apiAccessToken == "" {
+			fmt.Fprintln(os.Stderr, "PASSWORK_ACCESS_TOKEN is not set. Starting interactive login...")
+			token, err := runInteractiveLogin(apiBaseURL)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "login failed: %s\n", err)
+				fmt.Fprintln(os.Stderr, "Set PASSWORK_ACCESS_TOKEN to a long-lived API token to skip the prompt.")
+				os.Exit(1)
+			}
+			apiAccessToken = token
 		}
 	}
 
@@ -197,6 +205,17 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println(resp)
+	case "login":
+		if apiBaseURL == "" {
+			fmt.Fprintln(os.Stderr, "PASSWORK_URL is not set")
+			os.Exit(1)
+		}
+		token, err := runInteractiveLogin(apiBaseURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "login failed: %s\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(token)
 	case "crypto":
 		if err := runCrypto(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
