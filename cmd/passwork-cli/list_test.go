@@ -110,11 +110,15 @@ func TestRunListItemsEmpty(t *testing.T) {
 func TestRunListVaultFilter(t *testing.T) {
 	var gotVault string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/items" {
-			t.Fatalf("expected /api/v1/items, got %s", r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v1/vaults":
+			_, _ = w.Write([]byte(`{"items":[{"id":"v42","name":"V42"}]}`))
+		case "/api/v1/items":
+			gotVault = r.URL.Query().Get("vaultId")
+			_, _ = w.Write([]byte(`{"items":[{"id":"a1","name":"alpha","vaultId":"v42"}]}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
-		gotVault = r.URL.Query().Get("vaultId")
-		_, _ = w.Write([]byte(`{"items":[{"id":"a1","name":"alpha","vaultId":"v42"}]}`))
 	}))
 	defer srv.Close()
 	swapHTTPClient(t, srv.Client())
@@ -125,6 +129,50 @@ func TestRunListVaultFilter(t *testing.T) {
 	}
 	if !strings.Contains(out, "alpha") {
 		t.Fatalf("expected item in output, got: %s", out)
+	}
+}
+
+func TestRunListVaultByName(t *testing.T) {
+	var gotVault string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/vaults":
+			_, _ = w.Write([]byte(`{"items":[{"id":"v42","name":"ED-prod"},{"id":"v9","name":"ED-test"}]}`))
+		case "/api/v1/items":
+			gotVault = r.URL.Query().Get("vaultId")
+			_, _ = w.Write([]byte(`{"items":[{"id":"a1","name":"alpha","vaultId":"v42"}]}`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	swapHTTPClient(t, srv.Client())
+
+	out := captureStdout(t, func() error { return runList([]string{"--vault", "ed-prod"}, srv.URL, "token", "") })
+	if gotVault != "v42" {
+		t.Fatalf("expected vaultId=v42, got %q", gotVault)
+	}
+	if !strings.Contains(out, "alpha") {
+		t.Fatalf("expected item in output, got: %s", out)
+	}
+}
+
+func TestRunListVaultUnknownName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/vaults" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"items":[{"id":"v42","name":"ED-prod"}]}`))
+	}))
+	defer srv.Close()
+	swapHTTPClient(t, srv.Client())
+
+	err := runList([]string{"--vault", "nope"}, srv.URL, "token", "")
+	if err == nil {
+		t.Fatalf("expected error")
+	}
+	if !strings.Contains(err.Error(), `store "nope" not found`) || !strings.Contains(err.Error(), "ED-prod") {
+		t.Fatalf("expected not-found error with available stores, got: %v", err)
 	}
 }
 

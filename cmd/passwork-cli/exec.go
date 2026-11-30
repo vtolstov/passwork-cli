@@ -60,19 +60,20 @@ func runExec(args []string, pwk_url, pwk_access, mph string, userPrivateKeyPEM [
 	passwordID := getCmd.String("password-id", "", "Password record ID")
 	shortcutID := getCmd.String("shortcut-id", "", "Shortcut ID")
 	itemName := getCmd.String("name", "", "Item name to resolve (optionally inside a store)")
-	storeID := getCmd.String("store-id", "", "Store (vault) ID to restrict --name resolution to")
+	store := getCmd.String("store", "", "Store (vault) name or ID to restrict --name resolution to")
+	storeID := getCmd.String("store-id", "", "Deprecated: use --store (vault name or ID)")
 	execCmd := getCmd.String("cmd", "", "Command to run: path + args, or with --shell the full shell command")
 	execShell := getCmd.Bool("shell", false, "Run --cmd via sh -c (env expansion, pipes, etc.)")
 	getCmd.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: passwork-cli exec --password-id <ID> --cmd \"<command>\" [--shell]\n")
-		fmt.Fprintf(os.Stderr, "       passwork-cli exec --name <item-name> [--store-id <id>] --cmd \"<command>\" [--shell]\n")
+		fmt.Fprintf(os.Stderr, "       passwork-cli exec --name <item-name> [--store <name-or-id>] --cmd \"<command>\" [--shell]\n")
 		fmt.Fprintf(os.Stderr, "       passwork-cli exec --shortcut-id <ID> --cmd \"<command>\" [--shell]\n\n")
 		fmt.Fprintf(os.Stderr, "Fetch item/shortcut (by ID or name), inject passwords/shortcuts into env (pwk_*), run command.\n\n")
 		getCmd.PrintDefaults()
 		fmt.Fprintf(os.Stderr, "\nExamples:\n")
 		fmt.Fprintf(os.Stderr, "  passwork-cli exec --password-id <item-id> --cmd \"./deploy.sh\"\n")
 		fmt.Fprintf(os.Stderr, "  passwork-cli exec --password-id <item-id> --cmd \"env\"\n")
-		fmt.Fprintf(os.Stderr, "  passwork-cli exec --name <item-name> --store-id <vault-id> --cmd \"echo \\$pwk_pwd\" --shell\n")
+		fmt.Fprintf(os.Stderr, "  passwork-cli exec --name <item-name> --store <store-name> --cmd \"echo \\$pwk_pwd\" --shell\n")
 		fmt.Fprintf(os.Stderr, "  passwork-cli exec --password-id <item-id> --cmd /bin/echo -- \"value with spaces\"\n")
 	}
 	for _, a := range args {
@@ -88,13 +89,28 @@ func runExec(args []string, pwk_url, pwk_access, mph string, userPrivateKeyPEM [
 	if *shortcutID != "" && (*itemName != "" || *passwordID != "") {
 		return "", fmt.Errorf("exec: use either --shortcut-id or --password-id/--name, not both")
 	}
+	if *store != "" && *storeID != "" {
+		return "", fmt.Errorf("exec: use either --store or --store-id, not both")
+	}
 	switch {
 	case *passwordID != "":
 		pwk_endpoint = "/api/v1/items/" + *passwordID
 	case *shortcutID != "":
 		pwk_endpoint = "/api/v1/shortcuts/" + *shortcutID
 	case *itemName != "":
-		resolved, err := resolveItemIDByName(pwk_url, pwk_access, mph, *itemName, *storeID)
+		storeRef := *store
+		if storeRef == "" {
+			storeRef = *storeID
+		}
+		storeIDValue := ""
+		if storeRef != "" {
+			id, err := resolveVaultIDByName(pwk_url, pwk_access, storeRef)
+			if err != nil {
+				return "", err
+			}
+			storeIDValue = id
+		}
+		resolved, err := resolveItemIDByName(pwk_url, pwk_access, mph, *itemName, storeIDValue)
 		if err != nil {
 			return "", err
 		}

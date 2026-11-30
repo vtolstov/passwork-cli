@@ -13,6 +13,8 @@ func runUpdate(args []string, pwkURL, pwkAccess, mph string, userPrivateKeyPEM [
 	fs := flag.NewFlagSet("update", flag.ExitOnError)
 	passwordID := fs.String("password-id", "", "Password record ID")
 	shortcutID := fs.String("shortcut-id", "", "Shortcut ID")
+	itemName := fs.String("item-name", "", "Item name to update (alternative to --password-id)")
+	store := fs.String("store", "", "Store (vault) name or ID to restrict --item-name resolution to")
 	name := fs.String("name", "", "Set name")
 	login := fs.String("login", "", "Set login")
 	password := fs.String("password", "", "Set password")
@@ -21,6 +23,7 @@ func runUpdate(args []string, pwkURL, pwkAccess, mph string, userPrivateKeyPEM [
 	tagsStr := fs.String("tags", "", "Set tags (comma-separated)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: passwork-cli update --password-id <ID> [options]\n")
+		fmt.Fprintf(os.Stderr, "       passwork-cli update --item-name <name> [--store <name-or-id>] [options]\n")
 		fmt.Fprintf(os.Stderr, "       passwork-cli update --shortcut-id <ID> [options]\n\n")
 		fmt.Fprintf(os.Stderr, "Update one or more fields. At least one of --name, --login, --password, --url, --description, --tags is required.\n\n")
 		fs.PrintDefaults()
@@ -39,13 +42,33 @@ func runUpdate(args []string, pwkURL, pwkAccess, mph string, userPrivateKeyPEM [
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if *passwordID != "" && *itemName != "" {
+		return fmt.Errorf("update: use either --password-id or --item-name, not both")
+	}
+	if *shortcutID != "" && (*itemName != "" || *passwordID != "") {
+		return fmt.Errorf("update: use either --shortcut-id or --password-id/--item-name, not both")
+	}
 	switch {
 	case *passwordID != "":
 		endpoint = "/api/v1/items/" + *passwordID
 	case *shortcutID != "":
 		endpoint = "/api/v1/shortcuts/" + *shortcutID
+	case *itemName != "":
+		storeIDValue := ""
+		if *store != "" {
+			id, err := resolveVaultIDByName(pwkURL, pwkAccess, *store)
+			if err != nil {
+				return err
+			}
+			storeIDValue = id
+		}
+		resolved, err := resolveItemIDByName(pwkURL, pwkAccess, mph, *itemName, storeIDValue)
+		if err != nil {
+			return err
+		}
+		endpoint = "/api/v1/items/" + resolved
 	default:
-		return fmt.Errorf("password-id or shortcut-id is required")
+		return fmt.Errorf("password-id, shortcut-id, or item-name is required")
 	}
 
 	body := make(map[string]any)

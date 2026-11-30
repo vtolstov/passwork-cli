@@ -85,27 +85,34 @@ For CSE, the CLI computes `Passwork-MasterKeyHash`, fetches the encrypted user p
 
 ## `get`
 
-Fetch an item or shortcut and decode/decrypt fields. You can address an item
-by ID, by shortcut ID, or **by item name inside a store**:
+Fetch an item or shortcut and decode/decrypt fields. Address the item by ID,
+or **by name inside a store** (stores are addressed by name too):
 
 ```bash
-passwork-cli get --password-id "<item-id>"
-passwork-cli get --shortcut-id "<shortcut-id>"
 passwork-cli get --password-id "<item-id>" --field password
 
-# By item name (optionally restricted to a store / vault):
-passwork-cli get --name "<item-name>" --field password
-passwork-cli get --name "<item-name>" --store-id "<vault-id>" --field password
+# By item name in a store (store is matched by name, case-insensitively, or by ID):
+passwork-cli get --name "<item-name>" --store "<store-name>"
+passwork-cli get --name "<item-name>" --store "<store-name>" --field password
+
+# Default output (no --field) is a "name: value" list of all fields:
+  name: AKHQ (Kafka)
+  login: serviceplatform
+  url: https://akhq.ump-prod.mbrd.ru/
+  password: LnqUVgaqLyXQI865
+
+# --field prints only that field's value; --json restores raw JSON.
 ```
 
 `--name` works without knowing the item ID: the CLI lists the items in the
-store (or every store when `--store-id` is omitted) and matches the name
+store (or every store when `--store` is omitted) and matches the name
 exactly. Matching locally — rather than relying on the server's search — makes
 names with spaces, parentheses, or other special characters resolve reliably.
 Notes:
 
 - `--name` is mutually exclusive with `--password-id` and `--shortcut-id`
-- `--store-id` narrows the name lookup to one store (use `list --vaults` to find it)
+- `--store` narrows the name lookup to one store by name (case-insensitive) or ID
+  (use `list` or `list --vaults` to find store names)
 - if several items share the same name the CLI errors and lists their IDs, so you can disambiguate
 - if no item matches, the CLI tells you to check `passwork-cli list`
 
@@ -124,7 +131,7 @@ search endpoint. Values stay **encrypted** here — use `get` to decrypt.
 
 ```bash
 passwork-cli list                       # all items across all stores (ID / STORE / NAME)
-passwork-cli list --vault "<vault-id>"  # items in a single store
+passwork-cli list --vault "<store-name>" # items in a single store (name or ID)
 passwork-cli list --query "prod"        # items whose name matches the query
 passwork-cli list --vaults              # the stores (vaults) themselves, with item counts
 passwork-cli list --json                # raw JSON instead of a table
@@ -145,11 +152,11 @@ Fetch an item or shortcut, inject password values as `pwk_*` environment variabl
 passwork-cli exec --password-id "<item-id>" --cmd "./deploy.sh"
 passwork-cli exec --password-id "<item-id>" --cmd "env"
 passwork-cli exec --password-id "<item-id>" --cmd "echo \$pwk_pwd" --shell
-passwork-cli exec --name "<item-name>" --store-id "<vault-id>" --cmd "echo \$pwk_pwd" --shell
+passwork-cli exec --name "<item-name>" --store "<store-name>" --cmd "echo \$pwk_pwd" --shell
 ```
 
 As with `get`, an item can also be addressed with `--name` (and an optional
-`--store-id`) instead of `--password-id`.
+`--store`) instead of `--password-id`.
 
 Notes:
 
@@ -166,9 +173,13 @@ Update item or shortcut fields:
 passwork-cli update --password-id "<item-id>" --name "New name"
 passwork-cli update --password-id "<item-id>" --login "user@example.com" --password "secret"
 passwork-cli update --shortcut-id "<shortcut-id>" --tags "tag1,tag2"
+
+# By name inside a store (no ID needed):
+passwork-cli update --item-name "<item-name>" --store "<store-name>" --password "new secret"
 ```
 
-For CSE records, updating a password requires `PASSWORK_MASTER_KEY`.
+`--item-name` + `--store` is an alternative to `--password-id` (they are mutually
+exclusive). For CSE records, updating a password requires `PASSWORK_MASTER_KEY`.
 
 ## `api`
 

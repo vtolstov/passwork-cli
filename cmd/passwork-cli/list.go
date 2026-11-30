@@ -13,12 +13,12 @@ import (
 
 func runList(args []string, pwkURL, pwkAccess, mph string) error {
 	listCmd := flag.NewFlagSet("list", flag.ExitOnError)
-	vaultID := listCmd.String("vault", "", "Show only items in this store (vault) ID")
+	vaultID := listCmd.String("vault", "", "Show only items in this store (vault); name or ID")
 	showVaults := listCmd.Bool("vaults", false, "List the stores (vaults) instead of items")
 	query := listCmd.String("query", "", "Filter items by name")
 	outputJSON := listCmd.Bool("json", false, "Output raw JSON instead of a table")
 	listCmd.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: passwork-cli list [--vault <id>] [--query <text>] [--vaults] [--json]")
+		fmt.Fprintln(os.Stderr, "Usage: passwork-cli list [--vault <name-or-id>] [--query <text>] [--vaults] [--json]")
 		fmt.Fprintln(os.Stderr)
 		fmt.Fprintln(os.Stderr, "List the stores (vaults) and the items they contain.")
 		fmt.Fprintln(os.Stderr)
@@ -33,7 +33,7 @@ func runList(args []string, pwkURL, pwkAccess, mph string) error {
 		fmt.Fprintln(os.Stderr)
 		fmt.Fprintln(os.Stderr, "Examples:")
 		fmt.Fprintln(os.Stderr, "  passwork-cli list")
-		fmt.Fprintln(os.Stderr, "  passwork-cli list --vault <vault-id>")
+		fmt.Fprintln(os.Stderr, "  passwork-cli list --vault ED-prod")
 		fmt.Fprintln(os.Stderr, "  passwork-cli list --query prod")
 		fmt.Fprintln(os.Stderr, "  passwork-cli list --vaults")
 	}
@@ -54,7 +54,15 @@ func runList(args []string, pwkURL, pwkAccess, mph string) error {
 	if *vaultID != "" && *query != "" {
 		return fmt.Errorf("list: use either --query or --vault, not both")
 	}
-	items, err := searchItems(pwkURL, pwkAccess, mph, *vaultID, *query)
+	resolvedVault := *vaultID
+	if resolvedVault != "" {
+		var err error
+		resolvedVault, err = resolveVaultIDByName(pwkURL, pwkAccess, resolvedVault)
+		if err != nil {
+			return err
+		}
+	}
+	items, err := searchItems(pwkURL, pwkAccess, mph, resolvedVault, *query)
 	if err != nil {
 		return err
 	}
@@ -306,6 +314,49 @@ func vaultItemCount(m map[string]any) int {
 	return -1
 }
 
+// resolveVaultIDByName resolves the --store value: it passes through a value
+// that exactly matches a known vault ID and resolves a store name
+// case-insensitively (the same name the user sees in `list --vaults`). If
+// nothing matches, the error lists the available store names; if several
+// names match (case-insensitive duplicates), it lists the matching names.
+func resolveVaultIDByName(pwkURL, pwkAccess, nameOrID string) (string, error) {
+	vaults, err := listVaults(pwkURL, pwkAccess)
+	if err != nil {
+		return "", fmt.Errorf("resolving store: %w", err)
+	}
+	matches := []string{}
+	for _, v := range vaults {
+		if v["id"] == nameOrID {
+			return nameOrID, nil
+		}
+		if strings.EqualFold(vaultName(v), nameOrID) {
+			matches = append(matches, v["id"].(string))
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		available := []string{}
+		for _, v := range vaults {
+			available = append(available, vaultName(v))
+		}
+		sort.Strings(available)
+		return "", fmt.Errorf("store %q not found; available stores: %s", nameOrID, strings.Join(available, ", "))
+	default:
+		names := make([]string, 0, len(matches))
+		for _, id := range matches {
+			for _, v := range vaults {
+				if v["id"] == id {
+					names = append(names, vaultName(v))
+					break
+				}
+			}
+		}
+		return "", fmt.Errorf("store name %q is ambiguous: %s", nameOrID, strings.Join(names, ", "))
+	}
+}
+
 // resolveItemIDByName finds an item by its (case-insensitive) name and
 // returns its ID. An empty vaultID searches all stores the caller can see;
 // a non-empty one restricts the search to that store. If several items share
@@ -344,7 +395,7 @@ func resolveItemIDByName(pwkURL, pwkAccess, mph, name, vaultID string) (string, 
 		for _, it := range matched {
 			ids = append(ids, itemID(it))
 		}
-		return "", fmt.Errorf("item name %q is ambiguous (matches IDs: %s); narrow with --store-id or use --password-id", name, strings.Join(ids, ", "))
+		return "", fmt.Errorf("item name %q is ambiguous (matches IDs: %s); narrow with --store or use --password-id", name, strings.Join(ids, ", "))
 	}
 	return itemID(matched[0]), nil
 }
